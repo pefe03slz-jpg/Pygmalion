@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+  <name>Pygmalion</name>
+  <description>Chat com IA para criar peças paramétricas dentro do FreeCAD</description>
+  <version>0.1.0</version>
+  <maintainer email="235379408+pefe03slz-jpg@users.noreply.github.com">pefe03slz-jpg</maintainer>
+  <license file="../../LICENSE">MIT</license>
+  <url type="repository" branch="main">https://github.com/pefe03slz-jpg/Pygmalion</url>
+  <url type="readme">https://github.com/pefe03slz-jpg/Pygmalion/blob/main/README.md</url>
+  <content>
+    <workbench>
+      <name>Pygmalion</name>
+      <subdirectory>./</subdirectory>
+      <freecadmin>1.1.0</freecadmin>
+    </workbench>
+  </content>
+</package>

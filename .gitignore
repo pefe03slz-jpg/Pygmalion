@@ -1,0 +1,20 @@
+# Segredos: nunca vão pro repositório
+.env
+.env.*
+!.env.example
+
+# Dependências instaladas pelo scripts/instalar.ps1
+addon/Pygmalion/vendor/
+
+# Python
+__pycache__/
+*.pyc
+
+# FreeCAD: backups e peças geradas localmente
+*.FCBak
+*.FCStd1
+*.FCStd
+pecas/
+
+# Capturas e perfis temporários de teste
+.tmp/
