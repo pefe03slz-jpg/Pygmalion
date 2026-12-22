@@ -50,7 +50,8 @@ remover etapas e acrescentar outras. Se houver um esboço ou uma etapa aberta no
 No topo do painel há duas opções, API e MCP. A peça continua a mesma na troca, mas a conversa não passa de uma IA para outra.
 
 - **API:** converse no FreeCAD com uma chave do OpenCode ou do Claude, paga por uso.
-- **MCP:** usa a sua conta. Ao clicar, escolha o provedor; o botão **Trocar provedor** volta para essa escolha.
+- **MCP:** usa a sua conta. Ao clicar, escolha o provedor; o botão **Trocar** volta para essa escolha.
+  Em cada provedor dá para escolher o modelo e o nível de raciocínio, quando o modelo aceita.
 
 ![Escolha do provedor no modo MCP](docs/telas/20-provedores.png)
 

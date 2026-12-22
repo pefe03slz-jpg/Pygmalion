@@ -16,7 +16,7 @@ import FreeCAD as App
 from PySide import QtWidgets
 
 from api_falsa import PERGUNTAS, PLANO_CHAPA, ROTEIRO_CHAPA, ROTEIRO_COM_PLANO, ApiFalsa, fala, par, uso
-from pygmalion import agy, claude_code, conectar, config, painel
+from pygmalion import agy, claude_code, conectar, config, painel, terminal
 from pygmalion.provedores.claude import ClaudeProvedor
 
 painel.PAUSA = 0
@@ -287,8 +287,8 @@ class PecaDaTela(Base):
 class ConversaFalsa:
     pedidos = []
 
-    def pedir(self, texto, modelo, ao_texto):
-        self.pedidos.append((texto, modelo))
+    def pedir(self, texto, modelo, nivel, ao_texto):
+        self.pedidos.append((texto, modelo, nivel))
         ao_texto("feito")
         return "pronto"
 
@@ -311,22 +311,43 @@ class TrocarIA(Base):
         self.assertEqual(p._areas.currentIndex(), 2)  # a escolha vem antes da conversa
         p.escolher_provedor("claude")
         self.assertEqual(p._areas.currentIndex(), 1)
-        self.ate(lambda: p._modelo_mcp.count() == 4)
+        self.ate(lambda: p._modelo_mcp.count() == 5)
         self.assertFalse(p._caixa_mcp.isHidden())
         self.assertTrue(p._guia.isHidden())
-        p._modelo_mcp.setCurrentIndex(p._modelo_mcp.findData("sonnet"))
+        p._modelo_mcp.setCurrentIndex(p._modelo_mcp.findData("claude-sonnet-5-6"))
         p._ao_trocar_modelo_mcp()
+        p._nivel_mcp.setCurrentIndex(p._nivel_mcp.findData("high"))
+        p._ao_trocar_nivel_mcp()
         p._entrada_mcp.setPlainText("chapa")
         p._pedir_mcp()
         self.assertEqual([b.isEnabled() for b in p._modos.values()], [False, True])
+        self.assertFalse(p._modelo_mcp.isEnabled() or p._nivel_mcp.isEnabled())
         self.ate(lambda: not p._pedindo)
-        self.assertEqual(ConversaFalsa.pedidos, [("chapa", "sonnet")])
+        self.assertEqual(ConversaFalsa.pedidos, [("chapa", "claude-sonnet-5-6", "high")])
         self.assertTrue(all(b.isEnabled() for b in [*p._modos.values(), p._trocar_ia]))
         # Reabrir o FreeCAD mantém a IA e o modelo escolhidos.
         p.desligar()
         p = self.iniciar([])
         self.assertEqual((p._modo, p._ia, p._areas.currentIndex()), ("mcp", "claude", 1))
-        self.ate(lambda: p._modelo_mcp.currentData() == "sonnet")
+        self.ate(lambda: p._modelo_mcp.currentData() == "claude-sonnet-5-6")
+        self.assertEqual(p._nivel_mcp.currentData(), "high")
+
+    def test_niveis_acompanham_o_modelo(self):
+        lista = [terminal.Modelo("neon", "Neon", ("low", "high")), terminal.Modelo("orq", "Orquestrador")]
+        config.gravar({config.MODELO_AGY: "neon-high", config.NIVEL_AGY: "high"})  # modelo no formato antigo
+        with mock.patch.object(agy, "comando", lambda: ["agy"]), mock.patch.object(agy, "modelos", lambda: lista), \
+                mock.patch.object(conectar, "antigravity_conectado", lambda: True):
+            p = self.iniciar([])
+            p.trocar_modo("mcp")
+            p.escolher_provedor("antigravity")
+            self.ate(lambda: p._modelo_mcp.count() == 3)
+            niveis = lambda: [p._nivel_mcp.itemText(i) for i in range(p._nivel_mcp.count())]
+            self.assertEqual((p._modelo_mcp.currentData(), p._nivel_mcp.currentData()), ("neon", "high"))
+            self.assertEqual(niveis(), ["Padrão do modelo", "Baixo", "Alto"])
+            p._modelo_mcp.setCurrentIndex(2)
+            p._ao_trocar_modelo_mcp()
+            self.assertEqual((niveis(), p._nivel_mcp.isEnabled()), (["Padrão do modelo"], False))
+            self.assertEqual(p._nivel_mcp.currentData(), "")
 
     def test_trocar_de_ia_cancela_o_plano_e_mantem_a_peca(self):
         p = self.iniciar([])

@@ -55,10 +55,12 @@ def rodar():
     foto(p, "2-inicio")
     p._entrada.setPlainText(painel.EXEMPLOS[0])
     p._ao_enviar()
-    for _ in range(200):
+    for _ in range(800):  # a primeira resposta espera a biblioteca da API carregar
         esperar(50)
         if p._cartao and not p._ocupado:
             break
+    # Sem a peça, as fotos da janela mostrariam os arquivos recentes do usuário.
+    assert p._cartao and not p._ocupado, "o plano não chegou"
     foto(p, "2b-plano")  # só o painel: a tela inicial mostra os arquivos recentes do usuário
     p._ao_aprovar(True)
     for _ in range(200):
@@ -73,6 +75,7 @@ def rodar():
         esperar(50)
         if len(p._etapas) == 4:
             break
+    assert App.ActiveDocument, "a peça não foi criada"
     foto(janela, "3-montando")
     for _ in range(400):
         esperar(50)

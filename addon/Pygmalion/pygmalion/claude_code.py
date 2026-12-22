@@ -10,7 +10,8 @@ from .instrucoes import INSTRUCOES_MCP
 from .ponte import arquivo_sessao
 
 NOME = "Claude"
-MODELO = config.MODELO_CLAUDE_CODE
+MODELO, NIVEL = config.MODELO_CLAUDE_CODE, config.NIVEL_CLAUDE_CODE
+PADRAO = terminal.Modelo("", "Padrão da conta", tuple(terminal.NIVEIS))
 PROGRAMA = "Claude Code"
 SITE = "https://code.claude.com/docs/en/setup"
 FALTA = (f"Para usar o Claude, instale o [{PROGRAMA}]({SITE}), rode `claude` uma vez "
@@ -24,14 +25,16 @@ def comando():
 
 
 def modelos():
-    """Apelidos do Claude Code: apontam sempre para a versão mais nova de cada modelo."""
-    return [("opus", "Claude Opus"), ("sonnet", "Claude Sonnet"), ("haiku", "Claude Haiku")]
+    """O Claude Code não lista os modelos da conta: ao sair versão nova, atualize aqui."""
+    return [terminal.Modelo(codigo, nome, tuple(terminal.NIVEIS)) for codigo, nome in (
+        ("claude-fable-5-2", "Fable 5.2"), ("claude-opus-5-6", "Opus 5.6"),
+        ("claude-sonnet-5-6", "Sonnet 5.6"), ("claude-haiku-5-5", "Haiku 5.5"))]
 
 
 class Conversa(terminal.Conversa):
     nome = NOME
 
-    def _preparar(self, texto, modelo):
+    def _preparar(self, texto, modelo, nivel):
         base = comando()
         if not base:
             raise terminal.ErroTerminal("Não achei o Claude Code neste computador.")
@@ -51,6 +54,8 @@ class Conversa(terminal.Conversa):
                 "--setting-sources", "", "--disable-slash-commands"]
         if modelo:
             args += ["--model", modelo]
+        if nivel:
+            args += ["--effort", nivel]
         if self._id:
             args += ["--resume", self._id]
         return args, texto

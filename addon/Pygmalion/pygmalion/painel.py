@@ -15,7 +15,7 @@ from .ponte import Ponte
 from .provedores import criar_provedor as provedor_do_modelo
 from .provedores.base import ErroProvedor
 from .provedores.modelos import MODELO_PADRAO, MODELOS
-from .terminal import ErroTerminal
+from .terminal import NIVEIS, ErroTerminal
 
 Qt = QtCore.Qt
 
@@ -294,22 +294,29 @@ class Painel(QtWidgets.QWidget):
         coluna.setContentsMargins(0, 0, 0, 0)
 
         self._nome_ia = _rotulo(nome="secao")
-        self._trocar_ia = QtWidgets.QPushButton("Trocar provedor", objectName="topo")
+        self._trocar_ia = QtWidgets.QPushButton("Trocar", objectName="topo")
+        self._trocar_ia.setToolTip("Trocar de provedor")
         self._trocar_ia.clicked.connect(lambda: self.trocar_modo("mcp"))
         linha = QtWidgets.QHBoxLayout()
         linha.addWidget(self._nome_ia, 1)
         linha.addWidget(self._trocar_ia)
         coluna.addLayout(linha)
-
-        self._modelo_mcp = QtWidgets.QComboBox()
-        self._modelo_mcp.activated.connect(self._ao_trocar_modelo_mcp)
         self._nova_mcp = QtWidgets.QPushButton("Nova", objectName="topo")
         self._nova_mcp.setToolTip("Começa outra conversa. A peça atual continua aberta.")
         self._nova_mcp.clicked.connect(self.nova_conversa_mcp)
-        topo = QtWidgets.QHBoxLayout()
-        topo.addWidget(self._modelo_mcp, 1)
-        topo.addWidget(self._nova_mcp)
-        coluna.addLayout(topo)
+        linha.addWidget(self._nova_mcp)
+
+        self._modelo_mcp, self._nivel_mcp = QtWidgets.QComboBox(), QtWidgets.QComboBox()
+        self._modelo_mcp.activated.connect(self._ao_trocar_modelo_mcp)
+        self._nivel_mcp.activated.connect(self._ao_trocar_nivel_mcp)
+        self._escolhas_mcp = QtWidgets.QWidget()
+        grade = QtWidgets.QGridLayout(self._escolhas_mcp)
+        grade.setContentsMargins(0, 0, 0, 0)
+        grade.setColumnStretch(1, 1)
+        for i, (texto, lista) in enumerate((("Modelo", self._modelo_mcp), ("Raciocínio", self._nivel_mcp))):
+            grade.addWidget(QtWidgets.QLabel(texto, objectName="ajuda"), i, 0)
+            grade.addWidget(lista, i, 1)
+        coluna.addWidget(self._escolhas_mcp)
 
         cartao = QtWidgets.QFrame(objectName="etapa")
         dentro = QtWidgets.QHBoxLayout(cartao)
@@ -552,6 +559,7 @@ class Painel(QtWidgets.QWidget):
         nome = IAS[ia].NOME
         self._nome_ia.setText(nome)
         self._modelo_mcp.setAccessibleName(f"Modelo do {nome}")
+        self._nivel_mcp.setAccessibleName(f"Nível de raciocínio do {nome}")
         self._entrada_mcp.setAccessibleName(f"Pedido ao {nome}")
         self._conta_mcp.setText(f"Usa sua conta do {nome}")
         self._sem_programa.setText(IAS[ia].FALTA)
@@ -625,7 +633,7 @@ class Painel(QtWidgets.QWidget):
         self._guia.setVisible(not do_claude and not self._ligado and not de_fora)
         self._sem_programa.setVisible(not instalado and (do_claude or self._ligado))
         pode_pedir = self._ligado and instalado
-        for item in (self._caixa_mcp, self._modelo_mcp, self._nova_mcp):
+        for item in (self._caixa_mcp, self._escolhas_mcp, self._nova_mcp):
             item.setVisible(pode_pedir)
         self._pausa.setVisible(de_fora or self._pausado.is_set())
         self._botao_mcp.setEnabled(not self._pausado.is_set())
@@ -671,17 +679,46 @@ class Painel(QtWidgets.QWidget):
 
     def _mostrar_modelos(self):
         self._modelo_mcp.clear()
-        self._modelo_mcp.addItem(f"Modelo padrão do {IAS[self._ia].NOME}", "")
-        for codigo, nome in self._modelos_mcp.get(self._ia, []):
-            self._modelo_mcp.addItem(nome, codigo)
+        for modelo in self._lista_modelos():
+            self._modelo_mcp.addItem(modelo.nome, modelo.codigo)
         salvo = config.ler().get(IAS[self._ia].MODELO, "")
-        self._modelo_mcp.setCurrentIndex(max(self._modelo_mcp.findData(salvo), 0))
+        indice = self._modelo_mcp.findData(salvo)
+        if indice < 0:  # a primeira versão gravava o nível junto do modelo
+            indice = self._modelo_mcp.findData(salvo.rpartition("-")[0])
+        self._modelo_mcp.setCurrentIndex(max(indice, 0))
+        self._mostrar_niveis()
+
+    def _lista_modelos(self):
+        return [IAS[self._ia].PADRAO, *self._modelos_mcp.get(self._ia, [])]
+
+    def _mostrar_niveis(self):
+        """Só os níveis que o modelo escolhido aceita."""
+        atual = self._modelo_mcp.currentData()
+        niveis = next(m.niveis for m in self._lista_modelos() if m.codigo == atual)
+        self._nivel_mcp.clear()
+        self._nivel_mcp.addItem("Padrão do modelo", "")
+        for nivel in niveis:
+            self._nivel_mcp.addItem(NIVEIS[nivel], nivel)
+        salvo = config.ler().get(IAS[self._ia].NIVEL, "")
+        self._nivel_mcp.setCurrentIndex(max(self._nivel_mcp.findData(salvo), 0))
+        self._nivel_mcp.setEnabled(bool(niveis) and not self._pedindo)
+        self._nivel_mcp.setToolTip(
+            "Níveis altos pensam mais, demoram mais e gastam mais do limite da sua conta." if niveis else
+            "Esta opção não deixa escolher o nível de raciocínio.")
 
     def _ao_trocar_modelo_mcp(self):
+        self._gravar_escolha(IAS[self._ia].MODELO, self._modelo_mcp)
+        self._mostrar_niveis()
+
+    def _ao_trocar_nivel_mcp(self):
+        self._gravar_escolha(IAS[self._ia].NIVEL, self._nivel_mcp)
+
+    @staticmethod
+    def _gravar_escolha(nome, lista):
         try:
-            config.gravar({IAS[self._ia].MODELO: self._modelo_mcp.currentData()})
+            config.gravar({nome: lista.currentData()})
         except OSError:
-            pass
+            pass  # vale para esta sessão
 
     def _ao_botao_mcp(self):
         if not self._pedindo:
@@ -707,11 +744,11 @@ class Painel(QtWidgets.QWidget):
         self._resposta_mcp = None
         self._definir_pedindo(True)
         pedido = self._com_situacao(texto)
-        conversa, modelo = self._conversa_mcp, self._modelo_mcp.currentData()
+        conversa, modelo, nivel = self._conversa_mcp, self._modelo_mcp.currentData(), self._nivel_mcp.currentData()
 
         def rodar():
             try:
-                fim = conversa.pedir(pedido, modelo, lambda t: self._terminal.emit("texto", {"texto": t}))
+                fim = conversa.pedir(pedido, modelo, nivel, lambda t: self._terminal.emit("texto", {"texto": t}))
                 self._terminal.emit("fim", {"inteiro": fim == "pronto", "aviso": "" if fim == "pronto" else
                                        "Parei aqui. O que já foi feito continua na peça."})
             except ErroTerminal as erro:
@@ -729,6 +766,7 @@ class Painel(QtWidgets.QWidget):
         self._botao_mcp.style().polish(self._botao_mcp)
         for item in (self._modelo_mcp, self._nova_mcp):
             item.setEnabled(not pedindo)
+        self._nivel_mcp.setEnabled(not pedindo and self._nivel_mcp.count() > 1)
         self._travar_modos(pedindo)
         if pedindo:
             pensando = _rotulo("Pensando…", "ajuda")

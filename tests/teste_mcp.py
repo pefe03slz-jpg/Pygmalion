@@ -113,25 +113,34 @@ class Agy(unittest.TestCase):
 
     def test_continua_a_conversa_com_permissao_restrita(self):
         c, textos = agy.Conversa(), []
-        self.assertEqual(c.pedir("--faz isso", "", textos.append), "pronto")
-        self.assertEqual(c.pedir("e isso", "m1", textos.append), "pronto")
+        self.assertEqual(c.pedir("--faz isso", "", "", textos.append), "pronto")
+        self.assertEqual(c.pedir("e isso", "m1", "low", textos.append), "pronto")
         a, b = (json.loads(t) for t in textos if t.strip())
         self.assertIn("--print=--faz isso", a)
         self.assertNotIn("--conversation", a)
         self.assertEqual(b[b.index("--conversation") + 1], "c1")
-        self.assertEqual(b[b.index("--model") + 1], "m1")
+        self.assertEqual((b[b.index("--model") + 1], b[b.index("--effort") + 1]), ("m1", "low"))
+        self.assertNotIn("--effort", a)
         regras = json.loads(a[a.index("--settings") + 1])["permissions"]
         self.assertEqual(regras["allow"], ["mcp(pygmalion/*)"])
         self.assertNotIn("--dangerously-skip-permissions", a)
 
+    def test_niveis_viram_um_modelo_so(self):
+        saida = ("Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-low\tGemini Neon (Low)\n"
+                 "gemini-pro-orchestrator\tOrchestrator (Carbon)\n")
+        with mock.patch.object(agy.subprocess, "run", return_value=mock.Mock(stdout=saida)):
+            self.assertEqual(agy.modelos(), [
+                terminal.Modelo("gemini-4-neon", "Gemini Neon", ("low", "high")),
+                terminal.Modelo("gemini-pro-orchestrator", "Orchestrator (Carbon)")])
+
     def test_parar(self):
         c = agy.Conversa()
         threading.Timer(1, c.parar).start()
-        self.assertEqual(c.pedir("demora", "", print), "parado")
+        self.assertEqual(c.pedir("demora", "", "", print), "parado")
 
     def test_falha_explica(self):
         with self.assertRaisesRegex(terminal.ErroTerminal, "sem login"):
-            agy.Conversa().pedir("quebra", "", print)
+            agy.Conversa().pedir("quebra", "", "", print)
 
 
 CLAUDE_FALSO = """
@@ -163,13 +172,14 @@ class ClaudeCode(unittest.TestCase):
 
     def test_continua_a_conversa_so_com_o_pygmalion(self):
         c, textos = claude_code.Conversa(), []
-        self.assertEqual(c.pedir('--faz "ação"', "", textos.append), "pronto")
-        self.assertEqual(c.pedir("e isso", "opus", textos.append), "pronto")
+        self.assertEqual(c.pedir('--faz "ação"', "", "", textos.append), "pronto")
+        self.assertEqual(c.pedir("e isso", "opus", "xhigh", textos.append), "pronto")
         (texto, a), (_, b) = (json.loads(t) for t in textos if t.strip())
         self.assertEqual(texto, '--faz "ação"')
         self.assertNotIn("--resume", a)
         self.assertEqual(b[b.index("--resume") + 1], "s1")
-        self.assertEqual(b[b.index("--model") + 1], "opus")
+        self.assertEqual((b[b.index("--model") + 1], b[b.index("--effort") + 1]), ("opus", "xhigh"))
+        self.assertNotIn("--effort", a)
         self.assertEqual(a[a.index("--tools") + 1], "")  # sem comandos nem arquivos
         self.assertEqual(a[a.index("--allowedTools") + 1], "mcp__pygmalion")
         self.assertIn("--strict-mcp-config", a)
@@ -178,17 +188,17 @@ class ClaudeCode(unittest.TestCase):
 
     def test_resposta_sem_texto_parcial(self):
         textos = []
-        claude_code.Conversa().pedir("mudo", "", textos.append)
+        claude_code.Conversa().pedir("mudo", "", "", textos.append)
         self.assertEqual(textos, ["x"])
 
     def test_parar(self):
         c = claude_code.Conversa()
         threading.Timer(1, c.parar).start()
-        self.assertEqual(c.pedir("demora", "", print), "parado")
+        self.assertEqual(c.pedir("demora", "", "", print), "parado")
 
     def test_sem_login_explica(self):
         with self.assertRaisesRegex(terminal.ErroTerminal, "sem login"):
-            claude_code.Conversa().pedir("login", "", print)
+            claude_code.Conversa().pedir("login", "", "", print)
 
 
 class OpenCode(unittest.TestCase):

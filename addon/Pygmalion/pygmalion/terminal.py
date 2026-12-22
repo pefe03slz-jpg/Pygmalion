@@ -1,13 +1,28 @@
-"""Base das IAs que rodam pelo programa oficial de terminal, com a conta do usuário."""
+"""Base das IAs que rodam pelo programa oficial de terminal, com a conta do usuário.
+
+O módulo de cada provedor oferece ao painel: NOME, PROGRAMA, SITE, FALTA, MODELO e NIVEL (onde as
+escolhas ficam gravadas), PADRAO, comando(), modelos() e Conversa.
+"""
 import json
 import os
 import subprocess
 import tempfile
 import threading
+from dataclasses import dataclass
 
 from .ponte import arquivo_sessao
 
 SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+NIVEIS = {"low": "Baixo", "medium": "Médio", "high": "Alto", "xhigh": "Muito alto", "max": "Máximo"}
+
+
+@dataclass(frozen=True)
+class Modelo:
+    codigo: str
+    nome: str
+    niveis: tuple = ()  # níveis de raciocínio aceitos, do menor para o maior
 
 
 class ErroTerminal(Exception):
@@ -24,7 +39,7 @@ class Conversa:
         self._processo = None
         self._parado = threading.Event()
 
-    def _preparar(self, texto, modelo):
+    def _preparar(self, texto, modelo, nivel):
         """Devolve (comando, texto para a entrada do programa ou None)."""
         raise NotImplementedError
 
@@ -35,11 +50,11 @@ class Conversa:
     def _explicar(self, motivo):
         return f"O {self.nome} não terminou o pedido: {motivo}"
 
-    def pedir(self, texto, modelo, ao_texto):
+    def pedir(self, texto, modelo, nivel, ao_texto):
         """Bloqueia até o fim. Devolve "pronto" ou "parado"; as etapas chegam pela ponte."""
         pasta = arquivo_sessao().parent / "trabalho"  # vazia: ele não lê o projeto de ninguém
         pasta.mkdir(parents=True, exist_ok=True)
-        args, entrada = self._preparar(texto, modelo)
+        args, entrada = self._preparar(texto, modelo, nivel)
         self._parado.clear()
         resultado, escreveu = None, False
 
