@@ -99,6 +99,10 @@ python tests\teste_voz.py
 python tests\teste_existente.py
 ```
 
+## Contribuir
+
+Contribuições entram por pull request. Veja como em [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licença
 
 [MIT](LICENSE).
