@@ -108,8 +108,10 @@ MODELAGEM = [
     },
     {
         "name": "remover",
-        "description": "Tira uma etapa da peça, como um furo ou um filete. Só quando o usuário pedir.",
-        "input_schema": _objeto({"objeto": _TEXTO}),
+        "description": "Tira etapas da peça, como furos ou filetes. Só quando o usuário pedir. Etapas que dependem umas "
+        "das outras, como filetes em sequência, saem juntas: mande todas na mesma chamada.",
+        "input_schema": _objeto({
+            "objetos": {"type": "array", "items": _TEXTO, "description": "Nomes vistos em ler_peca, em qualquer ordem."}}),
     },
     {
         "name": "unir_corpos",
@@ -253,7 +255,7 @@ def descrever(nome, args):
     """Título da etapa, mostrado no painel."""
     rotulo = str(args.get("nome", ""))
     alvos = args.get("objetos") if isinstance(args.get("objetos"), list) else [args.get("objeto") or args.get("corpo")]
-    rotulo = rotulo or ", ".join(str(a) for a in alvos if a)
+    rotulo = rotulo or (f"{len(alvos)} etapas" if len(alvos) > 3 else ", ".join(str(a) for a in alvos if a))
     titulos = {
         "ler_peca": "Leitura da peça",
         "usar_corpo": "Corpo em uso",
@@ -290,6 +292,9 @@ def detalhar(nome, args):
     if nome == "posicionar":
         em_relacao = f", em relação a {args.get('referencia')}" if args.get("referencia") else ""
         return f"X: {args.get('x')}, Y: {args.get('y')}, Z: {args.get('z')}{em_relacao}".replace("_", " ")
+    if nome == "remover":
+        etapas = args.get("objetos")
+        return ", ".join(map(str, etapas)) if isinstance(etapas, list) else ""
     if nome == "mudar_medida":
         return f"{args.get('medida')} = {args.get('valor')}"
     if nome == "extrudar":

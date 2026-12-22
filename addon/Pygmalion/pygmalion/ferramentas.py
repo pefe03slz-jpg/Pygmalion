@@ -52,6 +52,7 @@ class Oficina:
         self._corpo_nome = "Corpo"
         self.adotada = False  # peça que já existia, e não feita nesta conversa
         self._solidos_antes, self._ruins_antes = 1, set()
+        self._defeito_antes = False  # a forma já era inválida antes da etapa atual
         self._recados = []  # o que a IA precisa saber na próxima mensagem
 
     # --- execução -----------------------------------------------------------
@@ -68,7 +69,9 @@ class Oficina:
         doc = self._doc()
         if self.em_edicao():
             raise ErroFerramenta("O usuário está com uma edição aberta no painel Tarefas. Peça para ele fechar.")
-        self._solidos_antes = max(1, len(self._forma(doc).Solids))
+        forma = self._forma(doc)
+        self._solidos_antes = max(1, len(forma.Solids))
+        self._defeito_antes = not forma.isNull() and not forma.isValid()
         self._ruins_antes = self._ruins(doc)
         doc.openTransaction(self.nome_transacao(nome, args))
         try:
@@ -439,6 +442,8 @@ class Oficina:
         corpo = self._corpo(doc)
         if not self._volume(doc):
             raise ErroFerramenta("Ainda não há peça para dar acabamento.")
+        if self._defeito_antes:
+            raise ErroFerramenta(self._dizer_defeito(doc))
         self._firmar_nomes(doc)
         base = corpo.Tip
         bordas = self._escolher_bordas(base.Shape, direcao, lado, [
@@ -488,11 +493,12 @@ class Oficina:
         fora_antes = {f[0] for f in self._furos(doc)[1]} if self._corpo_nome else set()
         antes, depois = existente.mudar_medida(o, str(medida), valor, self._parametros(doc))
         self._recalcular(doc)
-        if not self._corpo_solido(doc):
+        if not self._aceitavel(doc):
             raise ErroFerramenta("Com essa medida a peça se parte ou deixa de ser um sólido válido.")
         self._conferir_furos_novos(doc, fora_antes)
         mudanca = f"{o.Label}: {_numero(antes)} → {_numero(depois)}"
-        return {"texto": f"{mudanca}. {self._resumo(doc)}", "resumo": mudanca.replace(".", ",")}
+        return {"texto": f"{mudanca}. {self._resumo(doc)} {self._dizer_defeito(doc)}".strip(),
+                "resumo": mudanca.replace(".", ",")}
 
     def _conferir_furos_novos(self, doc, fora_antes):
         fora = [f for f in self._furos(doc)[1] if f[0] not in fora_antes] if self._corpo_nome else []
@@ -543,22 +549,35 @@ class Oficina:
                          f"{_numero(agora.YMax)}, Z {_numero(agora.ZMin)} a {_numero(agora.ZMax)}. {situacao}{extra}",
                 "resumo": f"{nomes}. {situacao}{extra}"}
 
-    def _remover(self, objeto):
+    def _remover(self, objetos):
         doc = self._doc()
-        o = existente.objeto(doc, objeto)
-        corpo = existente.corpo_de(o)
-        if corpo is None or o.TypeId == "Sketcher::SketchObject":
+        if not isinstance(objetos, list) or not objetos:
+            raise ErroFerramenta("Informe a lista de etapas para remover.")
+        alvos = list(dict.fromkeys(existente.objeto(doc, n) for n in objetos))
+        if any(existente.corpo_de(o) is None or o.TypeId == "Sketcher::SketchObject" for o in alvos):
             raise ErroFerramenta("Só dá para remover etapas de um corpo, como extrusão, furo ou filete.")
-        nome, perfil = o.Label, o.Profile[0] if getattr(o, "Profile", None) else None
-        corpo.removeObject(o)
-        doc.removeObject(o.Name)
-        if perfil is not None and not [p for p in perfil.InList if p != corpo and p.TypeId != "App::Origin"]:
-            corpo.removeObject(perfil)
-            doc.removeObject(perfil.Name)
-        self._recalcular(doc)
-        if not self._corpo_solido(doc):
-            raise ErroFerramenta("Sem essa etapa a peça se parte ou fica vazia.")
-        return {"texto": f"'{nome}' removido. {self._resumo(doc)}", "resumo": self._tamanho(doc)}
+        nomes = ", ".join(o.Label for o in alvos)
+        # Da última para a primeira: assim nenhuma fica apoiada numa etapa que já saiu.
+        ordem = {o: i for corpo in {existente.corpo_de(o) for o in alvos} for i, o in enumerate(corpo.Group)}
+        for o in sorted(alvos, key=ordem.get, reverse=True):
+            corpo = existente.corpo_de(o)
+            perfil = o.Profile[0] if getattr(o, "Profile", None) else None
+            corpo.removeObject(o)
+            doc.removeObject(o.Name)
+            if perfil is not None and not [p for p in perfil.InList if p != corpo and p.TypeId != "App::Origin"]:
+                corpo.removeObject(perfil)
+                doc.removeObject(perfil.Name)
+        try:
+            self._recalcular(doc)
+        except ErroFerramenta as erro:
+            raise ErroFerramenta(
+                f"{erro} Outras etapas dependem do que sairia. Se elas também devem sair, mande todas juntas em "
+                "'objetos'.") from None
+        if not self._aceitavel(doc):
+            raise ErroFerramenta("Sem isso a peça se parte ou fica vazia.")
+        saiu = "removido" if len(alvos) == 1 else "removidos"
+        return {"texto": f"{nomes} {saiu}. {self._resumo(doc)} {self._dizer_defeito(doc)}".strip(),
+                "resumo": self._tamanho(doc)}
 
     def _unir_corpos(self, nome, corpos):
         doc = self._doc()
@@ -602,7 +621,7 @@ class Oficina:
         partes = len(self._forma(doc).Solids)
         if self.adotada:
             if not self._forma(doc).isValid():
-                raise ErroFerramenta("A forma da peça tem defeitos.")
+                raise ErroFerramenta(self._dizer_defeito(doc) or "A forma da peça tem defeitos.")
         else:
             self._conferir_solido(doc)
         total, fora = self._furos(doc) if self._corpo_nome else (0, [])
@@ -865,8 +884,24 @@ class Oficina:
         forma = self._forma(doc)
         return not forma.isNull() and forma.isValid() and 1 <= len(forma.Solids) <= self._solidos_antes
 
+    def _aceitavel(self, doc):
+        """Como _corpo_solido, mas deixa consertar aos poucos uma peça que já estava com defeito."""
+        forma = self._forma(doc)
+        if self._defeito_antes and not forma.isNull() and not forma.isValid():
+            return 1 <= len(forma.Solids) <= self._solidos_antes
+        return self._corpo_solido(doc)
+
+    @staticmethod
+    def _dizer_defeito(doc):
+        etapa = existente.origem_do_defeito(doc)
+        return "" if etapa is None else (
+            f"A peça ainda está com defeito, que começa em '{etapa.Name}'. Conserte ou remova essa etapa antes de "
+            "somar outras.")
+
     def _conferir_solido(self, doc):
         if not self._corpo_solido(doc):
+            if self._defeito_antes:
+                raise ErroFerramenta(self._dizer_defeito(doc) or "A peça já estava com defeito antes desta etapa.")
             raise ErroFerramenta("Sobrou uma parte solta ou a forma ficou inválida: as partes precisam se tocar.")
 
     def _volume(self, doc):

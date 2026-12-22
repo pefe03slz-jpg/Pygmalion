@@ -53,6 +53,16 @@ def forma_toda(doc):
     return formas[0] if len(formas) == 1 else Part.makeCompound(formas)
 
 
+def origem_do_defeito(doc):
+    """Primeira etapa com a forma inválida. As seguintes só herdam o defeito dela."""
+    for peca in pecas(doc):
+        for o in [*getattr(peca, "Group", []), peca]:
+            forma = getattr(o, "Shape", None)
+            if o.TypeId.startswith("Part") and forma is not None and not forma.isNull() and not forma.isValid():
+                return o
+    return None
+
+
 def _base(o):
     """Placement do que contém o objeto."""
     pai = corpo_de(o) or o.getParentGeoFeatureGroup()
@@ -131,6 +141,10 @@ def descrever(doc, corpo_atual, selecao=()):
         atual = " (corpo em uso)" if peca.Name == corpo_atual and len(pecas(doc)) > 1 else ""
         linhas.append(f"Corpo {peca.Name} (chamado '{peca.Label}'){atual}: {_limites(caixa(peca))}{partes}. Etapas:")
         linhas += [f"- {_descrever(o)}" for o in peca.Group if o.TypeId not in _IGNORAR]
+    defeito = origem_do_defeito(doc)
+    if defeito is not None:
+        linhas.insert(1, f"Atenção: a forma está com defeito a partir de '{defeito.Name}'. As etapas seguintes só herdam "
+                         "o defeito. Conserte ou remova essa etapa antes de somar outras.")
     if selecao:
         linhas.append("Selecionado pelo usuário na tela: " + ", ".join(selecao[:10]))
     texto = "\n".join(linhas)

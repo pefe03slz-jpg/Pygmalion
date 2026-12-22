@@ -3,12 +3,14 @@ import math
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "addon" / "Pygmalion"))
 
 import FreeCAD as App
 import Part
 import Sketcher
+from pygmalion import existente
 from pygmalion.ferramentas import ErroFerramenta, Oficina
 
 
@@ -108,8 +110,10 @@ class Divisoria(Base):
             ("mudar_medida", dict(objeto="Pad", medida="Length", valor="0")),
             ("mudar_medida", dict(objeto="Pad", medida="Label", valor="5")),
             ("mudar_medida", dict(objeto="Sketch", medida="cota0", valor="5")),
-            ("remover", dict(objeto="Sketch")),
-            ("remover", dict(objeto="Body")),
+            ("remover", dict(objetos=["Sketch"])),
+            ("remover", dict(objetos=["Body"])),
+            ("remover", dict(objetos=["Pad002", "Nada"])),
+            ("remover", dict(objetos=[])),
             ("unir_corpos", dict(nome="u", corpos=["Body"])),
             ("usar_corpo", dict(corpo="Pad")),
         ]
@@ -133,9 +137,9 @@ class Divisoria(Base):
         r = self.fazer("furar", nome="Furo", plano="XY", deslocamento="0", centros=[{"x": "100", "y": "100"}],
                        diametro="5", passante=True)
         self.assertIn("1 furo conferido", r["resumo"])
-        self.fazer("remover", objeto="Furo")
+        self.fazer("remover", objetos=["Furo"])
         self.assertIsNone(self.doc.getObject("Esboco_Furo"))
-        self.fazer("remover", objeto="Pad001")
+        self.fazer("remover", objetos=["Pad001"])
         self.assertIsNone(self.doc.getObject("Sketch001"))
         self.assertEqual(len(self.corpo.Shape.Solids), 3)
 
@@ -152,6 +156,53 @@ class Outras(Base):
         for lado in (80, 50):
             self.fazer("mudar_medida", objeto="Sketch", medida="cota8", valor=str(lado))
             self.assertAlmostEqual(self.corpo.Shape.Volume, lado * 600 - (4 - math.pi) * 90, places=3)
+
+    def filetes_em_sequencia(self):
+        p = pad(self.corpo, "Pad", esboco(self.corpo, "Sketch", "XY_Plane", [(0, 0, 60, 60)]), 10)
+        for i in range(3):
+            f = self.corpo.newObject("PartDesign::Fillet", f"Filete{i}")
+            f.Base = (p, [next(f"Edge{n}" for n, e in enumerate(p.Shape.Edges, 1) if isinstance(e.Curve, Part.Line)
+                               and abs(e.tangentAt(0).z) > 0.9 and len(e.Vertexes) == 2
+                               and [round(e.Vertexes[0].X), round(e.Vertexes[0].Y)] == [[0, 0], [60, 0], [60, 60]][i])])
+            f.Radius = 3
+            self.doc.recompute()
+            p = f
+        self.adotar()
+
+    def test_remover_varias_etapas(self):
+        self.filetes_em_sequencia()
+        with self.assertRaisesRegex(ErroFerramenta, "mande todas juntas"):
+            self.fazer("remover", objetos=["Filete0"])
+        self.assertIsNotNone(self.doc.getObject("Filete0"))
+        self.fazer("remover", objetos=["Filete0", "Filete2", "Filete1"])
+        self.assertAlmostEqual(self.corpo.Shape.Volume, 36000, places=3)
+        self.o.desfazer()
+        self.assertEqual(self.corpo.Tip.Name, "Filete2")
+
+    def test_peca_com_defeito_da_para_consertar(self):
+        self.filetes_em_sequencia()
+        # Defeito simulado: o FreeCAD só produz um de verdade em geometrias bem específicas.
+        com_defeito = lambda doc: doc.getObject("Filete1")
+        valido = lambda: self.doc.getObject("Filete1") is None
+
+        class Forma:
+            def __init__(self, forma):
+                self.forma = forma
+
+            def isValid(self):
+                return valido()
+
+            def __getattr__(self, nome):
+                return getattr(self.forma, nome)
+
+        with mock.patch.object(existente, "origem_do_defeito", com_defeito), \
+                mock.patch.object(Oficina, "_forma", lambda o, doc: Forma(self.corpo.Shape)):
+            self.assertIn("a partir de 'Filete1'", self.o.estado())
+            with self.assertRaisesRegex(ErroFerramenta, "começa em 'Filete1'"):
+                self.fazer("acabar_bordas", nome="F", tipo="filete", medida="1", direcao="z", lado="qualquer")
+            self.assertIn("ainda está com defeito", self.fazer("remover", objetos=["Filete2"])["texto"])
+            self.assertNotIn("defeito", self.fazer("remover", objetos=["Filete1"])["texto"])
+        self.assertEqual(self.corpo.Tip.Name, "Filete0")
 
     def test_corpos_separados(self):
         pad(self.corpo, "Pad", esboco(self.corpo, "Sketch", "XY_Plane", [(0, 0, 60, 60)]), 10)
