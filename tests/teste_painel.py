@@ -16,7 +16,7 @@ import FreeCAD as App
 from PySide import QtWidgets
 
 from api_falsa import PERGUNTAS, PLANO_CHAPA, ROTEIRO_CHAPA, ROTEIRO_COM_PLANO, ApiFalsa, fala, par, uso
-from pygmalion import agy, conectar, config, painel
+from pygmalion import agy, claude_code, conectar, config, painel
 from pygmalion.provedores.claude import ClaudeProvedor
 
 painel.PAUSA = 0
@@ -35,6 +35,7 @@ class Base(unittest.TestCase):
         for m in (mock.patch.object(config, "RAIZ", Path(pasta.name)),
                   mock.patch.dict(os.environ, PYGMALION_SESSAO=pasta.name),
                   mock.patch.object(agy, "comando", lambda: None),
+                  mock.patch.object(claude_code, "comando", lambda: None),
                   mock.patch.object(conectar, "antigravity_conectado", lambda: False)):
             m.start()
             self.addCleanup(m.stop)
@@ -281,6 +282,102 @@ class PecaDaTela(Base):
         with mock.patch.object(painel.Oficina, "em_edicao", staticmethod(lambda: True)):
             self.pedir("chapa")
         self.assertEqual((p._entrada.toPlainText(), self.api.pedidos), ("chapa", []))
+
+
+class ConversaFalsa:
+    pedidos = []
+
+    def pedir(self, texto, modelo, ao_texto):
+        self.pedidos.append((texto, modelo))
+        ao_texto("feito")
+        return "pronto"
+
+    def parar(self):
+        pass
+
+
+class TrocarIA(Base):
+    def setUp(self):
+        super().setUp()
+        ConversaFalsa.pedidos = []
+        for m in (mock.patch.object(claude_code, "comando", lambda: ["claude"]),
+                  mock.patch.object(claude_code, "Conversa", ConversaFalsa)):
+            m.start()
+            self.addCleanup(m.stop)
+
+    def test_claude_funciona_sem_conectar(self):
+        p = self.iniciar([])
+        p.trocar_modo("mcp")
+        self.assertEqual(p._areas.currentIndex(), 2)  # a escolha vem antes da conversa
+        p.escolher_provedor("claude")
+        self.assertEqual(p._areas.currentIndex(), 1)
+        self.ate(lambda: p._modelo_mcp.count() == 4)
+        self.assertFalse(p._caixa_mcp.isHidden())
+        self.assertTrue(p._guia.isHidden())
+        p._modelo_mcp.setCurrentIndex(p._modelo_mcp.findData("sonnet"))
+        p._ao_trocar_modelo_mcp()
+        p._entrada_mcp.setPlainText("chapa")
+        p._pedir_mcp()
+        self.assertEqual([b.isEnabled() for b in p._modos.values()], [False, True])
+        self.ate(lambda: not p._pedindo)
+        self.assertEqual(ConversaFalsa.pedidos, [("chapa", "sonnet")])
+        self.assertTrue(all(b.isEnabled() for b in [*p._modos.values(), p._trocar_ia]))
+        # Reabrir o FreeCAD mantém a IA e o modelo escolhidos.
+        p.desligar()
+        p = self.iniciar([])
+        self.assertEqual((p._modo, p._ia, p._areas.currentIndex()), ("mcp", "claude", 1))
+        self.ate(lambda: p._modelo_mcp.currentData() == "sonnet")
+
+    def test_trocar_de_ia_cancela_o_plano_e_mantem_a_peca(self):
+        p = self.iniciar([])
+        p.trocar_modo("mcp")
+        p.escolher_provedor("claude")
+        oficina, conversa, ponte = p._oficina, p._conversa_mcp, p._ponte
+        p._mostrar_cartao("propor_plano", PLANO_CHAPA)
+        p._plano_aprovado = True
+        p.trocar_modo("mcp")
+        p.escolher_provedor("claude")  # o mesmo provedor: nada se perde
+        self.assertIsNotNone(p._cartao)
+        self.assertIs(p._conversa_mcp, conversa)
+        p.trocar_modo("mcp")
+        p.escolher_provedor("antigravity")
+        self.assertIsNone(p._cartao)
+        self.assertFalse(p._plano_aprovado)
+        self.assertIsNot(p._conversa_mcp, conversa)
+        self.assertIs(p._oficina, oficina)
+        self.assertIs(p._ponte, ponte)
+        self.assertFalse(p._guia.isHidden())  # o Antigravity ainda precisa do Conectar
+        self.assertTrue(p._caixa_mcp.isHidden())
+
+    def test_sem_claude_instalado(self):
+        with mock.patch.object(claude_code, "comando", lambda: None):
+            p = self.iniciar([])
+            p.trocar_modo("mcp")
+            botao, situacao, falta = p._provedores["claude"]
+            self.assertFalse(botao.isEnabled())
+            self.assertIn("Não instalado", situacao.text())
+            self.assertFalse(falta.isHidden())
+
+    def test_antigravity_conecta_no_mesmo_clique(self):
+        ligado = []
+        with mock.patch.object(agy, "comando", lambda: ["agy"]), mock.patch.object(agy, "modelos", lambda: []), \
+                mock.patch.object(conectar, "antigravity_conectado", lambda: bool(ligado)), \
+                mock.patch.object(conectar, "conectar_antigravity", lambda: ligado.append(1) or "Conectado."):
+            p = self.iniciar([])
+            p.trocar_modo("mcp")
+            self.assertEqual(ligado, [])  # abrir a escolha não mexe em nada
+            p._provedores["antigravity"][0].click()
+            self.ate(lambda: p._ligado)
+            self.assertFalse(p._caixa_mcp.isHidden())
+            p.trocar_modo("mcp")
+            p.escolher_provedor("antigravity")
+            self.assertEqual(ligado, [1])
+
+    def test_plano_de_fora_fecha_a_escolha(self):
+        p = self.iniciar([])
+        p.trocar_modo("mcp")
+        p._mostrar_cartao("propor_plano", PLANO_CHAPA)
+        self.assertEqual(p._areas.currentIndex(), 1)
 
 
 class DeFora(Base):

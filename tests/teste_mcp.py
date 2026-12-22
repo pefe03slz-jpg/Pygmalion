@@ -15,7 +15,7 @@ import cliente_mcp
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "addon" / "Pygmalion"))
 
 import anyio
-from pygmalion import agy, conectar, ponte
+from pygmalion import agy, claude_code, conectar, ponte, terminal
 from pygmalion.motor import conduzir
 from pygmalion.provedores.base import ErroProvedor, Resultado
 from pygmalion.provedores.opencode import OpenCodeProvedor
@@ -130,8 +130,65 @@ class Agy(unittest.TestCase):
         self.assertEqual(c.pedir("demora", "", print), "parado")
 
     def test_falha_explica(self):
-        with self.assertRaisesRegex(agy.ErroAgy, "sem login"):
+        with self.assertRaisesRegex(terminal.ErroTerminal, "sem login"):
             agy.Conversa().pedir("quebra", "", print)
+
+
+CLAUDE_FALSO = """
+import json, sys, time
+args, texto = sys.argv[1:], sys.stdin.buffer.read().decode("utf-8")
+def sai(d): print(json.dumps(d), flush=True)
+sai({"type": "system", "subtype": "init", "session_id": "s1"})
+if texto == "demora": time.sleep(30)
+if texto == "login":
+    sai({"type": "result", "subtype": "success", "is_error": True, "result": "Not logged in · Please run /login"}); sys.exit(1)
+if texto != "mudo":
+    sai({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": json.dumps([texto, args])}}})
+    sai({"type": "stream_event", "event": {"type": "content_block_stop"}})
+sai({"type": "result", "subtype": "success", "is_error": False, "session_id": "s1", "result": "x"})
+"""
+
+
+class ClaudeCode(unittest.TestCase):
+    def setUp(self):
+        pasta = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(pasta.cleanup)
+        falso = Path(pasta.name) / "claude.py"
+        falso.write_text(CLAUDE_FALSO, encoding="utf-8")
+        for m in (mock.patch.dict(os.environ, PYGMALION_SESSAO=pasta.name),
+                  mock.patch.object(conectar, "comando", lambda: ["py", "srv"]),
+                  mock.patch.object(claude_code, "comando", lambda: [sys.executable, str(falso)])):
+            m.start()
+            self.addCleanup(m.stop)
+
+    def test_continua_a_conversa_so_com_o_pygmalion(self):
+        c, textos = claude_code.Conversa(), []
+        self.assertEqual(c.pedir('--faz "ação"', "", textos.append), "pronto")
+        self.assertEqual(c.pedir("e isso", "opus", textos.append), "pronto")
+        (texto, a), (_, b) = (json.loads(t) for t in textos if t.strip())
+        self.assertEqual(texto, '--faz "ação"')
+        self.assertNotIn("--resume", a)
+        self.assertEqual(b[b.index("--resume") + 1], "s1")
+        self.assertEqual(b[b.index("--model") + 1], "opus")
+        self.assertEqual(a[a.index("--tools") + 1], "")  # sem comandos nem arquivos
+        self.assertEqual(a[a.index("--allowedTools") + 1], "mcp__pygmalion")
+        self.assertIn("--strict-mcp-config", a)
+        ligacao = json.loads(Path(a[a.index("--mcp-config") + 1]).read_text(encoding="utf-8"))
+        self.assertEqual(ligacao, {"mcpServers": {"pygmalion": {"command": "py", "args": ["srv"]}}})
+
+    def test_resposta_sem_texto_parcial(self):
+        textos = []
+        claude_code.Conversa().pedir("mudo", "", textos.append)
+        self.assertEqual(textos, ["x"])
+
+    def test_parar(self):
+        c = claude_code.Conversa()
+        threading.Timer(1, c.parar).start()
+        self.assertEqual(c.pedir("demora", "", print), "parado")
+
+    def test_sem_login_explica(self):
+        with self.assertRaisesRegex(terminal.ErroTerminal, "sem login"):
+            claude_code.Conversa().pedir("login", "", print)
 
 
 class OpenCode(unittest.TestCase):

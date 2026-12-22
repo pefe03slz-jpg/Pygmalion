@@ -69,10 +69,14 @@ def conectar_antigravity():
     return "Conectado. Se for usar o aplicativo do Antigravity, reinicie ele."
 
 
+def programa_claude():
+    return shutil.which("claude") or shutil.which("claude", path=str(Path.home() / ".local" / "bin"))
+
+
 def conectar_claude():
     if NOME in _ler_json(Path.home() / ".claude.json").get("mcpServers", {}):
         return "O Claude Code já estava configurado. Abra uma conversa nova e peça a peça por lá."
-    programa = shutil.which("claude") or shutil.which("claude", path=str(Path.home() / ".local" / "bin"))
+    programa = programa_claude()
     if not programa:
         raise ErroConexao("Não achei o Claude Code neste computador.")
     try:

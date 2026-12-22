@@ -11,6 +11,7 @@ Projeto em fase inicial (0.1), feito e testado no Windows 11 com o FreeCAD 1.1.3
 
 Você precisa do Windows, do [FreeCAD 1.1](https://www.freecad.org/downloads.php) e de uma destas opções de IA:
 
+- o [Claude Code](https://code.claude.com/docs/en/setup), com login feito;
 - o [Antigravity de terminal](https://antigravity.google/docs/getting-started?tab=cli) (`agy`), com login feito; ou
 - uma chave de API do [OpenCode](https://opencode.ai) ou do [Claude](https://platform.claude.com).
 
@@ -44,14 +45,23 @@ O pedido vale para a peça que está na tela, mesmo que tenha sido feita à mão
 campo de texto. Dá para mover e girar partes, centralizar ou encostar uma na outra, unir corpos, mudar medidas,
 remover etapas e acrescentar outras. Se houver um esboço ou uma etapa aberta no painel Tarefas, feche antes de pedir.
 
-## Dois modos
+## Escolher a IA
 
-O seletor no topo do painel troca quem comanda. A peça continua a mesma.
+No topo do painel há duas opções, API e MCP. A peça continua a mesma na troca, mas a conversa não passa de uma IA para outra.
 
-- **Chat no painel (API):** converse no FreeCAD com uma chave do OpenCode ou do Claude, paga por uso.
-- **Antigravity (MCP):** clique em Conectar uma vez e peça a peça no próprio painel. O uso conta na sua
+- **API:** converse no FreeCAD com uma chave do OpenCode ou do Claude, paga por uso.
+- **MCP:** usa a sua conta. Ao clicar, escolha o provedor; o botão **Trocar provedor** volta para essa escolha.
+
+![Escolha do provedor no modo MCP](docs/telas/20-provedores.png)
+
+Provedores do modo MCP:
+
+- **Antigravity:** o primeiro clique já conecta, e você pede a peça no próprio painel. O uso conta na sua
   conta do Antigravity. Precisa do [Antigravity de terminal](https://antigravity.google/docs/getting-started?tab=cli)
-  (`agy`) instalado e com login feito. Também dá para pedir pelo aplicativo do Antigravity ou pelo Claude Code.
+  (`agy`) instalado e com login feito. Também dá para pedir pelo aplicativo do Antigravity.
+- **Claude:** funciona com a sua conta do Claude Code e sem precisar conectar. Basta ter o
+  [Claude Code](https://code.claude.com/docs/en/setup) instalado e com login feito. Para pedir de dentro do Claude
+  Code, use o menu **Pygmalion > Pedir pelo Claude Code**.
 
 ![Plano mostrado antes de montar](docs/telas/2b-plano.png)
 
@@ -62,9 +72,9 @@ O seletor no topo do painel troca quem comanda. A peça continua a mesma.
 - A voz vira texto no próprio computador, com o [whisper.cpp](https://github.com/ggml-org/whisper.cpp). No primeiro
   uso, o painel pergunta antes de baixar cerca de 200 MB para `%LOCALAPPDATA%\Pygmalion\voz`.
 - Seus pedidos e a peça que está na tela (nome, medidas, etapas, posições e uma imagem) são enviados à IA escolhida.
-- No chat do painel, a IA só usa as ferramentas de `pygmalion/ferramentas.py`. No modo Antigravity, os
+- No chat do painel, a IA só usa as ferramentas de `pygmalion/ferramentas.py`. Com o Antigravity, os
   pedidos do painel não podem rodar comandos nem gravar arquivos, mas ele mantém outras ferramentas próprias,
-  como a leitura de arquivos. Pelos aplicativos, valem as permissões que você der a eles.
+  como a leitura de arquivos. Com o Claude, as ferramentas próprias ficam desligadas. Pelos aplicativos, valem as permissões que você der a eles.
 - O modo MCP aceita conexões só deste computador, com um código criado a cada sessão.
 
 ## O que já faz

@@ -33,9 +33,10 @@ def _criar_menu(janela):
     for item in (
             ("Abrir painel", painel),
             None,
-            ("Chat no painel (API)", lambda: painel().trocar_modo("api")),
-            ("Antigravity (MCP)", lambda: painel().trocar_modo("mcp")),
+            ("API", lambda: painel().trocar_modo("api")),
+            ("MCP", lambda: painel().trocar_modo("mcp")),
             None,
+            ("Pedir pelo Claude Code…", lambda: painel().usar_claude_code()),
             ("Ajustes…", lambda: painel().abrir_config()),
             ("Sobre o Pygmalion", _sobre)):
         if item is None:

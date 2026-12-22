@@ -2,13 +2,13 @@
 
 Criar peças paramétricas no FreeCAD conversando com uma IA e vendo cada etapa na tela.
 
-## Dois modos, a mesma peça
+## Várias IAs, a mesma peça
 
-| | Antigravity (MCP), principal | Chat no painel (API) |
+| | Antigravity ou Claude (MCP), principal | Chat no painel (API) |
 |---|---|---|
 | Onde se conversa | No painel; o aplicativo do Antigravity e o Claude Code também servem | Dentro do FreeCAD |
 | Como se paga | Conta do aplicativo, dentro dos limites dela | Por uso da API |
-| Precisa de | `agy` instalado, com login, e clicar em Conectar uma vez | Chave do OpenCode ou do Claude |
+| Precisa de | `agy` com login (conecta no primeiro clique), ou Claude Code com login | Chave do OpenCode ou do Claude |
 | O painel mostra | Conversa e etapas ao vivo | Conversa, etapas e gasto |
 
 - Os dois usam `pygmalion/ferramentas.py`, então peça, planilha e desfazer são os mesmos.
@@ -17,12 +17,12 @@ Criar peças paramétricas no FreeCAD conversando com uma IA e vendo cada etapa 
 
 ## Como o MCP funciona
 
-1. O painel chama o programa oficial `agy` com o pedido, sem tocar no login dele (`pygmalion/agy.py`).
-   O `agy`, ou outro aplicativo, inicia `servidor_mcp.py`.
+1. O painel chama o programa oficial, `agy` ou `claude`, com o pedido e sem tocar no login dele
+   (`pygmalion/agy.py` e `pygmalion/claude_code.py`). Esse programa, ou outro aplicativo, inicia `servidor_mcp.py`.
 2. O servidor fala com o painel só dentro do computador, com um código secreto criado a cada sessão.
 3. O painel executa a ferramenta no FreeCAD, mostra a etapa e devolve medidas, erros e imagem.
 
-O FreeCAD precisa estar aberto, com o painel no modo Antigravity (menu Pygmalion > Antigravity).
+O FreeCAD precisa estar aberto, com o painel no modo MCP.
 
 ## Etapas
 

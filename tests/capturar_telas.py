@@ -20,7 +20,7 @@ from PySide import QtCore, QtWidgets
 
 def rodar():
     from api_falsa import PERGUNTAS, PLANO_CHAPA, ROTEIRO_COM_PLANO, ApiFalsa
-    from pygmalion import agy, conectar, config, painel, voz
+    from pygmalion import agy, claude_code, conectar, config, painel, voz
     from pygmalion.provedores.claude import ClaudeProvedor
 
     config.RAIZ = Path(os.environ["PYGMALION_TEMP"])  # nunca toca no .env real
@@ -96,6 +96,7 @@ def rodar():
     # Modo MCP: um cliente de verdade inicia o servidor, como o Antigravity faria.
     App.closeDocument(p._oficina._doc().Name)
     p.trocar_modo("mcp")
+    p.escolher_provedor("antigravity")
     p._pedindo = True  # como se o pedido fosse do painel
     p._mostrar_cartao("perguntar_medidas", PERGUNTAS)
     p._pedindo = False
@@ -128,6 +129,15 @@ def rodar():
     p._ligado, agy.comando = False, lambda: None
     p._mostrar_conexao()
     foto(p, "6-mcp-sem-conexao")
+    claude_code.comando = lambda: ["claude"]
+    agy.comando = lambda: ["agy"]
+    p.trocar_modo("mcp")
+    foto(p, "20-provedores")
+    agy.comando = lambda: None
+    p.escolher_provedor("claude")
+    foto(p, "19-claude")
+    p.escolher_provedor("antigravity")
+    p.nova_conversa_mcp()
     p._mostrar_cartao("propor_plano", PLANO_CHAPA)
     p._ao_aprovar(False)
     p._limpar_lista_mcp()

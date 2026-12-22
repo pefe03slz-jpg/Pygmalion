@@ -4,7 +4,7 @@ import threading
 
 from PySide import QtCore, QtGui, QtWidgets
 
-from . import agy, conectar, config
+from . import agy, claude_code, conectar, config
 from .cartoes import Etapa, Perguntas, Plano, pagina_privacidade
 from .cartoes import rotulo as _rotulo
 from .ditado import Ditado
@@ -15,6 +15,7 @@ from .ponte import Ponte
 from .provedores import criar_provedor as provedor_do_modelo
 from .provedores.base import ErroProvedor
 from .provedores.modelos import MODELO_PADRAO, MODELOS
+from .terminal import ErroTerminal
 
 Qt = QtCore.Qt
 
@@ -47,6 +48,10 @@ ESTILO = """
 #Pygmalion QPushButton#modo:hover { background: rgba(128, 128, 128, 50); }
 #Pygmalion QPushButton#modo:checked { background: #2f6fd0; color: white; font-weight: 600; }
 #Pygmalion QPushButton#modo:disabled:!checked { color: rgba(128, 128, 128, 150); }
+#Pygmalion QPushButton#provedor { border: 1px solid rgba(128, 128, 128, 120); border-radius: 8px;
+    background: transparent; }
+#Pygmalion QPushButton#provedor:hover { background: rgba(70, 130, 220, 40); }
+#Pygmalion QPushButton#provedor:checked { background: rgba(70, 130, 220, 60); border-color: #4682dc; }
 #Pygmalion QPushButton#exemplo { text-align: left; padding: 8px 10px; border-radius: 6px;
     border: 1px solid rgba(128, 128, 128, 110); background: transparent; }
 #Pygmalion QPushButton#exemplo:hover { background: rgba(70, 130, 220, 40); }
@@ -63,6 +68,7 @@ APROVA = re.compile(r"(ok|sim|aprov(o|ado|a)|pode( (montar|fazer|ir|come[cç]ar)
 MUDAM_FORMA = {"nova_peca", "criar_esboco", "extrudar", "furar", "repetir", "acabar_bordas", "posicionar", "remover", "unir_corpos"}
 AVISO_ATUAL = "lido-2"  # muda quando o que é enviado muda, para avisar de novo
 EDICAO_ABERTA = "Há uma edição aberta no painel Tarefas. Clique em OK ou Cancel lá e tente de novo."
+IAS = {"claude": claude_code, "antigravity": agy}  # provedores do modo MCP, com a conta do usuário
 PAUSA = 0.6  # segundos entre etapas, para ver a peça mudar
 ESPERA_FORA_MS = 150_000  # menos que a espera do servidor MCP
 
@@ -82,7 +88,7 @@ class Painel(QtWidgets.QWidget):
     _tarefa = QtCore.Signal(object)
     _fim = QtCore.Signal(str, str)
     _mcp = QtCore.Signal(str, dict)
-    _agy = QtCore.Signal(str, dict)
+    _terminal = QtCore.Signal(str, dict)
 
     def __init__(self, criar_provedor=provedor_do_modelo):
         super().__init__(objectName="Pygmalion")
@@ -99,11 +105,13 @@ class Painel(QtWidgets.QWidget):
         self._pausado = threading.Event()
         self._visto = QtCore.QElapsedTimer()
         self._cliente = ""
-        self._conversa_agy = agy.Conversa()
-        self._pedindo = False  # pedido feito neste painel, em andamento no Antigravity
+        self._modo = None
+        self._ia = "antigravity"  # provedor em uso no modo MCP
+        self._conversa_mcp = agy.Conversa()
+        self._pedindo = False  # pedido feito neste painel, em andamento no programa da IA
         self._resposta_mcp = None
         self._pensando_mcp = None
-        self._modelos_agy = None
+        self._modelos_mcp = {}  # modelos já buscados, por IA
         self._ligado = False
         self._privacidade_lida = config.ler().get(config.PRIVACIDADE) == AVISO_ATUAL
         self._cartao = None  # plano ou perguntas à espera de resposta
@@ -128,14 +136,19 @@ class Painel(QtWidgets.QWidget):
         self._tarefa.connect(self._ao_executar)
         self._fim.connect(self._ao_terminar)
         self._mcp.connect(self._ao_mcp)
-        self._agy.connect(self._ao_agy)
+        self._terminal.connect(self._ao_terminal)
         self._relogio = QtCore.QTimer(self)
         self._relogio.timeout.connect(self._mostrar_conexao)
         relogio_peca = QtCore.QTimer(self)
         relogio_peca.timeout.connect(self._mostrar_peca)
         relogio_peca.start(1000)
         self.nova_conversa()
-        self.trocar_modo("mcp" if config.ler().get(config.MODO) == "mcp" else "api", gravar=False)
+        modo = config.ler().get(config.MODO)
+        self.trocar_modo(modo if modo in self._modos else "api", gravar=False)
+        salvo = config.ler().get(config.PROVEDOR_MCP)
+        if modo == "mcp" and salvo in IAS:  # ao reabrir, volta direto para a conversa
+            self._usar_ia(salvo)
+            self._areas.setCurrentIndex(1)
 
     # --- telas --------------------------------------------------------------
 
@@ -149,13 +162,13 @@ class Painel(QtWidgets.QWidget):
         linha.setSpacing(3)
         self._modos = {}
         for codigo, texto, dica in (
-                ("api", "Chat no painel\nAPI, paga por uso", "Converse aqui, com a sua chave de API"),
-                ("mcp", "Antigravity\nMCP, usa sua conta", "Converse no Antigravity ou no Claude Code")):
+                ("api", "API", "Usa a sua chave do OpenCode ou do Claude, paga por uso"),
+                ("mcp", "MCP", "Usa a sua conta do Claude ou do Antigravity")):
             botao = QtWidgets.QPushButton(texto, objectName="modo")
             botao.setCheckable(True)
             botao.setAutoExclusive(True)
             botao.setToolTip(dica)
-            botao.setMinimumHeight(44)
+            botao.setMinimumHeight(34)
             botao.clicked.connect(lambda _=False, c=codigo: self.trocar_modo(c))
             linha.addWidget(botao, 1)
             self._modos[codigo] = botao
@@ -163,6 +176,7 @@ class Painel(QtWidgets.QWidget):
         self._areas = QtWidgets.QStackedWidget()
         self._areas.addWidget(self._area_api())
         self._areas.addWidget(self._area_mcp())
+        self._areas.addWidget(self._area_provedores())
         coluna.addWidget(self._areas, 1)
         return pagina
 
@@ -224,20 +238,76 @@ class Painel(QtWidgets.QWidget):
         coluna.addWidget(caixa)
         return pagina
 
+    def _area_provedores(self):
+        pagina = QtWidgets.QWidget()
+        coluna = QtWidgets.QVBoxLayout(pagina)
+        coluna.setContentsMargins(0, 6, 0, 0)
+        coluna.setSpacing(8)
+        coluna.addWidget(_rotulo("Escolha o provedor", "titulo"))
+        coluna.addWidget(_rotulo("Usa a sua conta, sem chave de API.", "ajuda"))
+        self._provedores = {}  # {ia: (botão, situação, como instalar)}
+        for ia, programa in IAS.items():
+            # Botões não formatam texto; os rótulos vão por cima.
+            botao = QtWidgets.QPushButton(objectName="provedor")
+            botao.setCheckable(True)
+            botao.setAutoExclusive(True)
+            botao.setMinimumHeight(84)
+            situacao = _rotulo()
+            dentro = QtWidgets.QVBoxLayout(botao)
+            dentro.setContentsMargins(12, 8, 12, 8)
+            dentro.setSpacing(2)
+            for item in (_rotulo(programa.NOME, "secao"), _rotulo(f"Pelo {programa.PROGRAMA}", "ajuda"), situacao):
+                item.setAttribute(Qt.WA_TransparentForMouseEvents)
+                dentro.addWidget(item)
+            botao.clicked.connect(lambda _=False, i=ia: self.escolher_provedor(i))
+            falta = _rotulo(f"Instale o [{programa.PROGRAMA}]({programa.SITE}), entre na sua conta e reabra o FreeCAD.",
+                            markdown=True)
+            falta.setTextInteractionFlags(Qt.TextBrowserInteraction)
+            falta.setOpenExternalLinks(True)
+            coluna.addWidget(botao)
+            coluna.addWidget(falta)
+            self._provedores[ia] = botao, situacao, falta
+        coluna.addStretch(1)
+        return pagina
+
+    def _mostrar_provedores(self):
+        salvo = config.ler().get(config.PROVEDOR_MCP)
+        for ia, (botao, situacao, falta) in self._provedores.items():
+            instalado, ligado = IAS[ia].comando() is not None, self._esta_ligado(ia)
+            if not instalado and not ligado:
+                cor, texto = "#8a8a8a", "Não instalado"
+            elif not ligado:
+                cor, texto = "#d99a2b", "Falta conectar (um clique)"
+            else:
+                cor, texto = "#3fa35b", "Instalado" if ia == "claude" else "Conectado"
+            situacao.setText(f"● {texto}")
+            situacao.setStyleSheet(f"color: {cor};")
+            botao.setAccessibleName(f"{IAS[ia].NOME}: {texto}")
+            botao.setEnabled(instalado or ligado)
+            botao.setChecked(ia == salvo)
+            falta.setVisible(not instalado)
+        self._areas.setCurrentIndex(2)
+
     def _area_mcp(self):
         pagina = QtWidgets.QWidget()
         coluna = QtWidgets.QVBoxLayout(pagina)
         coluna.setContentsMargins(0, 0, 0, 0)
 
-        self._modelo_agy = QtWidgets.QComboBox()
-        self._modelo_agy.setAccessibleName("Modelo do Antigravity")
-        self._modelo_agy.addItem("Modelo padrão do Antigravity", "")
-        self._modelo_agy.activated.connect(self._ao_trocar_modelo_agy)
+        self._nome_ia = _rotulo(nome="secao")
+        self._trocar_ia = QtWidgets.QPushButton("Trocar provedor", objectName="topo")
+        self._trocar_ia.clicked.connect(lambda: self.trocar_modo("mcp"))
+        linha = QtWidgets.QHBoxLayout()
+        linha.addWidget(self._nome_ia, 1)
+        linha.addWidget(self._trocar_ia)
+        coluna.addLayout(linha)
+
+        self._modelo_mcp = QtWidgets.QComboBox()
+        self._modelo_mcp.activated.connect(self._ao_trocar_modelo_mcp)
         self._nova_mcp = QtWidgets.QPushButton("Nova", objectName="topo")
         self._nova_mcp.setToolTip("Começa outra conversa. A peça atual continua aberta.")
         self._nova_mcp.clicked.connect(self.nova_conversa_mcp)
         topo = QtWidgets.QHBoxLayout()
-        topo.addWidget(self._modelo_agy, 1)
+        topo.addWidget(self._modelo_mcp, 1)
         topo.addWidget(self._nova_mcp)
         coluna.addLayout(topo)
 
@@ -262,23 +332,16 @@ class Painel(QtWidgets.QWidget):
         self._ligar = QtWidgets.QPushButton("Conectar", objectName="principal")
         self._ligar.setToolTip("Acrescenta o Pygmalion à configuração de MCP do Antigravity")
         self._ligar.clicked.connect(lambda: self._conectar(conectar.conectar_antigravity))
-        self._ligar_claude = QtWidgets.QPushButton("Usar o Claude Code", objectName="topo")
-        self._ligar_claude.setToolTip("Acrescenta o Pygmalion ao Claude Code. Os pedidos são feitos lá.")
-        self._ligar_claude.clicked.connect(lambda: self._conectar(conectar.conectar_claude))
         botoes = QtWidgets.QHBoxLayout()
         botoes.addWidget(self._ligar)
-        botoes.addWidget(self._ligar_claude)
         botoes.addStretch(1)
         passos.addLayout(botoes)
         coluna.addWidget(self._guia)
 
-        self._sem_agy = _rotulo(
-            "Para pedir por aqui, instale o [Antigravity de terminal]"
-            "(https://antigravity.google/docs/getting-started?tab=cli) e reabra o FreeCAD. "
-            "Sem ele, faça os pedidos no aplicativo do Antigravity.", "aviso", markdown=True)
-        self._sem_agy.setTextInteractionFlags(Qt.TextBrowserInteraction)
-        self._sem_agy.setOpenExternalLinks(True)
-        coluna.addWidget(self._sem_agy)
+        self._sem_programa = _rotulo(nome="aviso", markdown=True)
+        self._sem_programa.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self._sem_programa.setOpenExternalLinks(True)
+        coluna.addWidget(self._sem_programa)
         self._aviso_mcp = _rotulo(nome="aviso")
         self._aviso_mcp.hide()
         coluna.addWidget(self._aviso_mcp)
@@ -296,15 +359,15 @@ class Painel(QtWidgets.QWidget):
         dentro.setContentsMargins(6, 4, 6, 6)
         self._entrada_mcp = _Entrada()
         self._entrada_mcp.setPlaceholderText("Descreva a peça ou a mudança…")
-        self._entrada_mcp.setAccessibleName("Pedido ao Antigravity")
         self._entrada_mcp.setFixedHeight(64)
-        self._entrada_mcp.enviar.connect(self._pedir_agy)
+        self._entrada_mcp.enviar.connect(self._pedir_mcp)
         self._botao_mcp = QtWidgets.QPushButton("Enviar", objectName="principal")
         self._botao_mcp.clicked.connect(self._ao_botao_mcp)
         rodape = QtWidgets.QHBoxLayout()
         self._ditado_mcp = Ditado(self._entrada_mcp)
         self._rotulos_peca.append(_rotulo(nome="ajuda"))
-        rodape.addWidget(_rotulo("Usa sua conta do Antigravity", "ajuda"), 1)
+        self._conta_mcp = _rotulo(nome="ajuda")
+        rodape.addWidget(self._conta_mcp, 1)
         rodape.addWidget(self._ditado_mcp.botao)
         rodape.addWidget(self._botao_mcp)
         dentro.addWidget(self._rotulos_peca[1])
@@ -437,11 +500,15 @@ class Painel(QtWidgets.QWidget):
         if self._ocupado or self._pedindo:
             return
         self._modos[modo].setChecked(True)
-        area = 0 if modo == "api" else 1
-        if area != self._areas.currentIndex():  # a outra IA não conhece este plano
+        if modo != self._modo:  # a outra IA não conhece este plano
             self._encerrar_cartao("Cancelado pela troca de modo.")
             self._plano_aprovado = False
-        self._areas.setCurrentIndex(area)
+        self._modo = modo
+        if modo == "api":
+            self._areas.setCurrentIndex(0)
+        else:
+            self._usar_ia(self._ia)
+            self._mostrar_provedores()
         if modo == "mcp" and self._ponte is None:
             try:
                 self._ponte = Ponte(self._atender_mcp)
@@ -449,9 +516,7 @@ class Painel(QtWidgets.QWidget):
             except OSError as erro:
                 self._avisar_mcp(f"Não consegui abrir a conexão local: {erro}")
             self._relogio.start(1000)
-            self._ligado = conectar.antigravity_conectado()
             self._mostrar_conexao()
-            self._buscar_modelos()
         elif modo == "api" and self._ponte is not None:
             self.desligar()
         if gravar:
@@ -460,6 +525,59 @@ class Painel(QtWidgets.QWidget):
             except OSError:
                 pass
 
+    def escolher_provedor(self, ia):
+        if self._ocupado or self._pedindo:
+            return
+        self._usar_ia(ia)
+        self._areas.setCurrentIndex(1)
+        try:
+            config.gravar({config.PROVEDOR_MCP: ia})
+        except OSError:
+            pass
+        if not self._ligado and IAS[ia].comando() is not None:
+            self._conectar(conectar.conectar_antigravity)
+        self._entrada_mcp.setFocus()
+
+    def _usar_ia(self, ia):
+        """Prepara a conversa do modo MCP para o provedor."""
+        if ia != self._ia:
+            self._encerrar_cartao("Cancelado pela troca de provedor.")
+            self._plano_aprovado = False
+            self._ia = ia
+            self._conversa_mcp = IAS[ia].Conversa()
+            self._resposta_mcp = None
+            self._aviso_mcp.hide()
+            if self._lista_mcp.count() > 1:
+                self._adicionar_mcp(_rotulo("Outra IA assumiu. Ela vê a peça, mas não a conversa anterior.", "aviso"))
+        nome = IAS[ia].NOME
+        self._nome_ia.setText(nome)
+        self._modelo_mcp.setAccessibleName(f"Modelo do {nome}")
+        self._entrada_mcp.setAccessibleName(f"Pedido ao {nome}")
+        self._conta_mcp.setText(f"Usa sua conta do {nome}")
+        self._sem_programa.setText(IAS[ia].FALTA)
+        self._ligado = self._esta_ligado(self._ia)
+        self._mostrar_modelos()
+        self._buscar_modelos()
+        self._mostrar_conexao()
+
+    @staticmethod
+    def _esta_ligado(ia):
+        """O Claude recebe a conexão a cada pedido; só o Antigravity precisa do botão Conectar."""
+        return conectar.antigravity_conectado() if ia == "antigravity" else IAS[ia].comando() is not None
+
+    def usar_claude_code(self):
+        """Deixa pedir a peça de dentro do Claude Code, em vez de pelo painel."""
+        if self._ocupado or self._pedindo:
+            return
+        self.trocar_modo("mcp")
+        self.escolher_provedor("claude")
+        self._conectar(conectar.conectar_claude)
+
+    def _travar_modos(self, travar):
+        for modo, botao in self._modos.items():
+            botao.setEnabled(not travar or modo == self._modo)
+        self._trocar_ia.setEnabled(not travar)
+
     def desligar(self):
         self._relogio.stop()
         self._recusar_espera("O usuário fechou o painel.")
@@ -467,7 +585,7 @@ class Painel(QtWidgets.QWidget):
             if ditado.estado == "ouvindo":
                 ditado.cancelar()
         if self._pedindo:
-            self._conversa_agy.parar()
+            self._conversa_mcp.parar()
         if self._ponte is not None:
             self._ponte.fechar()
             self._ponte = None
@@ -475,7 +593,6 @@ class Painel(QtWidgets.QWidget):
 
     def _conectar(self, acao):
         self._ligar.setEnabled(False)
-        self._ligar_claude.setEnabled(False)
 
         def rodar():
             try:
@@ -490,7 +607,7 @@ class Painel(QtWidgets.QWidget):
         self._aviso_mcp.show()
 
     def _mostrar_conexao(self):
-        tem_agy = agy.comando() is not None
+        instalado = IAS[self._ia].comando() is not None
         de_fora = self._visto.isValid() and self._visto.elapsed() < 9000 and not self._pedindo
         if self._pausado.is_set():
             cor, texto = "#d9604f", "Pausado. Nenhum pedido mexe na peça."
@@ -504,10 +621,11 @@ class Painel(QtWidgets.QWidget):
             cor, texto = "#8a8a8a", "Não conectado"
         self._luz.setStyleSheet(f"color: {cor};")
         self._conexao.setText(texto)
-        self._guia.setVisible(not self._ligado and not de_fora)
-        self._sem_agy.setVisible(self._ligado and not tem_agy)
-        pode_pedir = self._ligado and tem_agy
-        for item in (self._caixa_mcp, self._modelo_agy, self._nova_mcp):
+        do_claude = self._ia == "claude"
+        self._guia.setVisible(not do_claude and not self._ligado and not de_fora)
+        self._sem_programa.setVisible(not instalado and (do_claude or self._ligado))
+        pode_pedir = self._ligado and instalado
+        for item in (self._caixa_mcp, self._modelo_mcp, self._nova_mcp):
             item.setVisible(pode_pedir)
         self._pausa.setVisible(de_fora or self._pausado.is_set())
         self._botao_mcp.setEnabled(not self._pausado.is_set())
@@ -520,12 +638,12 @@ class Painel(QtWidgets.QWidget):
         self._pausa.setText("Continuar" if parar else "Pausar")
         self._mostrar_conexao()
 
-    # --- pedidos pelo Antigravity ----------------------------------------------
+    # --- pedidos por MCP, com a conta do usuário -------------------------------
 
     def nova_conversa_mcp(self):
         if self._pedindo or self._ocupado:
             return
-        self._conversa_agy = agy.Conversa()
+        self._conversa_mcp = IAS[self._ia].Conversa()
         self._comecar_do_zero()
         self._resposta_mcp = None
         self._limpar_lista_mcp()
@@ -538,33 +656,42 @@ class Painel(QtWidgets.QWidget):
         return item
 
     def _buscar_modelos(self):
-        if self._modelos_agy is not None or agy.comando() is None:
+        ia = self._ia
+        if ia in self._modelos_mcp or IAS[ia].comando() is None:
             return
-        self._modelos_agy = []
+        self._modelos_mcp[ia] = []
 
         def rodar():
             try:
-                self._agy.emit("modelos", {"lista": agy.modelos()})
+                self._terminal.emit("modelos", {"ia": ia, "lista": IAS[ia].modelos()})
             except Exception:
                 pass  # sem a lista, vale o modelo padrão
 
         threading.Thread(target=rodar, daemon=True).start()
 
-    def _ao_trocar_modelo_agy(self):
+    def _mostrar_modelos(self):
+        self._modelo_mcp.clear()
+        self._modelo_mcp.addItem(f"Modelo padrão do {IAS[self._ia].NOME}", "")
+        for codigo, nome in self._modelos_mcp.get(self._ia, []):
+            self._modelo_mcp.addItem(nome, codigo)
+        salvo = config.ler().get(IAS[self._ia].MODELO, "")
+        self._modelo_mcp.setCurrentIndex(max(self._modelo_mcp.findData(salvo), 0))
+
+    def _ao_trocar_modelo_mcp(self):
         try:
-            config.gravar({config.MODELO_AGY: self._modelo_agy.currentData()})
+            config.gravar({IAS[self._ia].MODELO: self._modelo_mcp.currentData()})
         except OSError:
             pass
 
     def _ao_botao_mcp(self):
         if not self._pedindo:
-            return self._pedir_agy()
+            return self._pedir_mcp()
         self._recusar_espera("O usuário parou.")
         self._botao_mcp.setText("Parando…")
         self._botao_mcp.setEnabled(False)
-        threading.Thread(target=self._conversa_agy.parar, daemon=True).start()
+        threading.Thread(target=self._conversa_mcp.parar, daemon=True).start()
 
-    def _pedir_agy(self):
+    def _pedir_mcp(self):
         texto = self._entrada_mcp.toPlainText().strip()
         if not texto or self._pedindo or self._ocupado or self._pausado.is_set():
             return
@@ -572,25 +699,25 @@ class Painel(QtWidgets.QWidget):
             return self._avisar(EDICAO_ABERTA)
         self._entrada_mcp.clear()
         if not self._ao_digitar(texto):
-            self._enviar_agy(texto)
+            self._enviar_mcp(texto)
 
-    def _enviar_agy(self, texto):
+    def _enviar_mcp(self, texto):
         self._aviso_mcp.hide()
         self._adicionar_mcp(_rotulo(texto, "usuario"))
         self._resposta_mcp = None
         self._definir_pedindo(True)
         pedido = self._com_situacao(texto)
-        conversa, modelo = self._conversa_agy, self._modelo_agy.currentData()
+        conversa, modelo = self._conversa_mcp, self._modelo_mcp.currentData()
 
         def rodar():
             try:
-                fim = conversa.pedir(pedido, modelo, lambda t: self._agy.emit("texto", {"texto": t}))
-                self._agy.emit("fim", {"inteiro": fim == "pronto", "aviso": "" if fim == "pronto" else
+                fim = conversa.pedir(pedido, modelo, lambda t: self._terminal.emit("texto", {"texto": t}))
+                self._terminal.emit("fim", {"inteiro": fim == "pronto", "aviso": "" if fim == "pronto" else
                                        "Parei aqui. O que já foi feito continua na peça."})
-            except agy.ErroAgy as erro:
-                self._agy.emit("fim", {"aviso": str(erro)})
+            except ErroTerminal as erro:
+                self._terminal.emit("fim", {"aviso": str(erro)})
             except Exception as erro:
-                self._agy.emit("fim", {"aviso": f"Algo falhou no Pygmalion: {erro}"})
+                self._terminal.emit("fim", {"aviso": f"Algo falhou no Pygmalion: {erro}"})
 
         threading.Thread(target=rodar, daemon=True).start()
 
@@ -600,8 +727,9 @@ class Painel(QtWidgets.QWidget):
         self._botao_mcp.setObjectName("parar" if pedindo else "principal")
         self._botao_mcp.style().unpolish(self._botao_mcp)
         self._botao_mcp.style().polish(self._botao_mcp)
-        for item in (self._modelo_agy, self._nova_mcp, self._modos["api"]):
+        for item in (self._modelo_mcp, self._nova_mcp):
             item.setEnabled(not pedindo)
+        self._travar_modos(pedindo)
         if pedindo:
             pensando = _rotulo("Pensando…", "ajuda")
             self._adicionar_mcp(pensando)
@@ -613,13 +741,13 @@ class Painel(QtWidgets.QWidget):
         self._atualizar_desfazer()
         self._mostrar_conexao()
 
-    def _ao_agy(self, tipo, dados):
+    def _ao_terminal(self, tipo, dados):
         if tipo in ("modelos", "fim"):
-            self._visto.invalidate()  # a presença vista até aqui era do nosso próprio agy
+            self._visto.invalidate()  # a presença vista até aqui era do nosso próprio programa
         if tipo == "modelos":
-            for codigo, nome in dados["lista"]:
-                self._modelo_agy.addItem(nome, codigo)
-            self._modelo_agy.setCurrentIndex(max(self._modelo_agy.findData(config.ler().get(config.MODELO_AGY, "")), 0))
+            self._modelos_mcp[dados["ia"]] = dados["lista"]
+            if dados["ia"] == self._ia:
+                self._mostrar_modelos()
         elif tipo == "texto":
             if self._resposta_mcp is None:
                 if not dados["texto"].strip():
@@ -673,18 +801,18 @@ class Painel(QtWidgets.QWidget):
         elif tipo == "aviso":
             self._avisar_mcp(dados["texto"])
             self._ligar.setEnabled(True)
-            self._ligar_claude.setEnabled(True)
-            self._ligado = conectar.antigravity_conectado()
+            self._ligado = self._esta_ligado(self._ia)
         elif tipo == "etapa":
+            self._areas.setCurrentIndex(1)  # pedido de fora com a escolha de provedor aberta
             self._etapa_atual = Etapa(dados["titulo"])
             self._adicionar_mcp(self._etapa_atual)
             self._resposta_mcp = None  # o próximo texto vem abaixo desta etapa
             self._ocupado = True
-            self._modos["api"].setEnabled(False)
+            self._travar_modos(True)
         else:
             self._etapa_atual.situacao(tipo, dados["detalhe"])
             self._ocupado = False
-            self._modos["api"].setEnabled(not self._pedindo)
+            self._travar_modos(self._pedindo)
         self._atualizar_desfazer()
         self._mostrar_conexao()
 
@@ -797,8 +925,9 @@ class Painel(QtWidgets.QWidget):
         self._botao.style().unpolish(self._botao)
         self._botao.style().polish(self._botao)
         self._botao.setEnabled(True)
-        for item in (self._modelo, self._nova, self._ajustes, self._modos["mcp"]):
+        for item in (self._modelo, self._nova, self._ajustes):
             item.setEnabled(not ocupado)
+        self._travar_modos(ocupado)
         if ocupado:
             self._pensando = self._adicionar(_rotulo("Pensando…", "ajuda"))
         else:
@@ -887,6 +1016,7 @@ class Painel(QtWidgets.QWidget):
             self._adicionar(self._pensando)
         else:
             self._resposta_mcp = None
+            self._areas.setCurrentIndex(1)
             self._adicionar_mcp(cartao)
         return {"texto": texto, "espera": True}
 
@@ -954,7 +1084,7 @@ class Painel(QtWidgets.QWidget):
         elif self._pausado.is_set():
             self._entrada_mcp.setPlainText(texto)
         else:
-            self._enviar_agy(texto)
+            self._enviar_mcp(texto)
 
     def _ao_digitar(self, texto):
         """Trata o cartão aberto. Devolve True se o texto já foi resolvido como aprovação."""

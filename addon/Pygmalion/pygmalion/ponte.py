@@ -40,7 +40,7 @@ def chamar(dados, espera=170):
         pass
     raise ErroPonte(
         "O painel Pygmalion não respondeu. Peça ao usuário para abrir o FreeCAD e clicar em "
-        "Pygmalion > Antigravity (MCP), no menu do topo.")
+        "MCP, no topo do painel Pygmalion.")
 
 
 class Ponte:
